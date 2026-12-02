@@ -1,0 +1,103 @@
+{% extends 'base.html' %}
+{% block titulo %}Catálogos{% endblock %}
+{% block contenido %}
+<div class="encabezado">
+  <div><h1>Catálogos</h1></div>
+  <div class="formulario">
+    <a class="boton secundario chico" href="#articulos">Artículos</a>
+    <a class="boton secundario chico" href="#proveedores">Proveedores</a>
+    <a class="boton secundario chico" href="#recetas">Recetas</a>
+    <a class="boton secundario chico" href="#rutas">Rutas</a>
+  </div>
+</div>
+
+<div class="tarjeta" id="articulos">
+  <h2>Artículos</h2>
+  <form class="formulario" method="post" action="{{ url_for('catalogos.nuevo_articulo') }}" style="margin-bottom:14px">
+    <div class="campo"><label>Código</label><input name="codigo" required style="width:110px;min-width:90px"></div>
+    <div class="campo"><label>Nombre</label><input name="nombre" required></div>
+    <div class="campo"><label>Tipo</label><select name="tipo" required>{% for clave, nombre in tipos.items() %}<option value="{{ clave }}">{{ nombre }}</option>{% endfor %}</select></div>
+    <div class="campo"><label>Unidad</label><input name="unidad" required style="width:100px;min-width:90px"></div>
+    <div class="campo"><label>Vida útil (días)</label><input type="number" name="vida_util_dias" min="1" value="365" required style="width:110px;min-width:90px"></div>
+    <div class="campo"><label>Nivel mínimo</label><input type="number" name="nivel_minimo" min="0" step="0.01" value="0" required style="width:110px;min-width:90px"></div>
+    <button class="boton">Agregar</button>
+  </form>
+  <table>
+    <tr><th>Código</th><th>Nombre</th><th>Tipo</th><th>Unidad</th><th class="derecha">Vida útil</th><th class="derecha">Mínimo</th></tr>
+    {% for a in articulos %}
+    <tr><td>{{ a['codigo'] }}</td><td><b>{{ a['nombre'] }}</b></td><td>{{ a['tipo'] | tipo }}</td><td>{{ a['unidad'] }}</td>
+      <td class="derecha">{{ a['vida_util_dias'] }} días</td><td class="derecha">{{ a['nivel_minimo'] | numero }}</td></tr>
+    {% else %}
+    <tr><td colspan="6" class="vacio">Sin artículos.</td></tr>
+    {% endfor %}
+  </table>
+</div>
+
+<div class="tarjeta" id="proveedores">
+  <h2>Proveedores</h2>
+  <form method="post" action="{{ url_for('catalogos.nuevo_proveedor') }}" style="margin-bottom:14px">
+    <div class="formulario" style="margin-bottom:10px">
+      <div class="campo"><label>Nombre</label><input name="nombre" required></div>
+      <div class="campo"><label>Contacto</label><input name="contacto"></div>
+      <div class="campo"><label>Teléfono</label><input name="telefono"></div>
+      <button class="boton">Agregar</button>
+    </div>
+    <label>Materiales que surte</label>
+    <div class="casillas">
+      {% for m in materiales %}<label class="casilla"><input type="checkbox" name="materiales" value="{{ m['id_articulo'] }}"> {{ m['nombre'] }}</label>{% else %}<span class="subtitulo">Primero da de alta materia prima.</span>{% endfor %}
+    </div>
+  </form>
+  <table>
+    <tr><th>Proveedor</th><th>Contacto</th><th>Teléfono</th><th>Materiales</th></tr>
+    {% for p in proveedores %}
+    <tr><td><b>{{ p['nombre'] }}</b></td><td>{{ p['contacto'] or '—' }}</td><td>{{ p['telefono'] or '—' }}</td>
+      <td>{% for m in p['materiales'] %}{{ m['nombre'] }}{% if not loop.last %}, {% endif %}{% else %}—{% endfor %}</td></tr>
+    {% else %}
+    <tr><td colspan="4" class="vacio">Sin proveedores.</td></tr>
+    {% endfor %}
+  </table>
+</div>
+
+<div class="tarjeta" id="recetas">
+  <h2>Recetas por caja</h2>
+  {% for p in productos %}
+  <div class="bloque-receta">
+    <b>{{ p['codigo'] }} · {{ p['nombre'] }}</b>
+    <table>
+      {% for r in p['receta'] %}
+      <tr><td>{{ r['nombre'] }}</td><td class="derecha">{{ r['cantidad_por_caja'] | numero }} {{ r['unidad'] }}</td>
+        <td class="derecha"><form class="en-linea" method="post" action="{{ url_for('catalogos.quitar_de_receta', id_receta=r['id_receta']) }}"><button class="boton peligro chico">Quitar</button></form></td></tr>
+      {% else %}
+      <tr><td colspan="3" class="vacio">Sin materiales.</td></tr>
+      {% endfor %}
+    </table>
+    <form class="formulario" method="post" action="{{ url_for('catalogos.agregar_a_receta') }}" style="margin-top:8px">
+      <input type="hidden" name="id_producto" value="{{ p['id_articulo'] }}">
+      <select name="id_material" required><option value="">Material</option>{% for m in materiales %}<option value="{{ m['id_articulo'] }}">{{ m['nombre'] }} ({{ m['unidad'] }})</option>{% endfor %}</select>
+      <input type="number" name="cantidad_por_caja" min="0.001" step="0.001" placeholder="Por caja" required style="width:110px;min-width:90px">
+      <button class="boton secundario chico">Agregar</button>
+    </form>
+  </div>
+  {% else %}
+  <p class="vacio">Primero da de alta productos terminados.</p>
+  {% endfor %}
+</div>
+
+<div class="tarjeta" id="rutas">
+  <h2>Rutas de reparto</h2>
+  <form class="formulario" method="post" action="{{ url_for('catalogos.nueva_ruta') }}" style="margin-bottom:14px">
+    <div class="campo"><label>Nombre</label><input name="nombre" required></div>
+    <div class="campo"><label>Sale de</label><select name="id_sede_origen" required><option value="">Selecciona</option>{% for s in sedes %}<option value="{{ s['id_sede'] }}">{{ s['nombre'] }}</option>{% endfor %}</select></div>
+    <div class="campo"><label>Paradas (una por renglón, en orden)</label><textarea name="paradas" rows="3" required style="min-width:240px"></textarea></div>
+    <button class="boton">Agregar</button>
+  </form>
+  <table>
+    <tr><th>Ruta</th><th>Sale de</th><th>Paradas</th></tr>
+    {% for r in rutas %}
+    <tr><td><b>{{ r['nombre'] }}</b></td><td>{{ r['sede'] }}</td><td>{% for p in r['paradas'] %}{{ loop.index }}. {{ p['destino'] }}{% if not loop.last %} → {% endif %}{% endfor %}</td></tr>
+    {% else %}
+    <tr><td colspan="3" class="vacio">Sin rutas.</td></tr>
+    {% endfor %}
+  </table>
+</div>
+{% endblock %}

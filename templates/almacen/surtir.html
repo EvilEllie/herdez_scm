@@ -1,24 +1,24 @@
 {% extends 'almacen/base_tableta.html' %}
 {% block contenido %}
 <div class="encabezado">
-  <div><h1>Surtido del pedido {{ folio('PED', pedido['id']) }}</h1><p class="subtitulo">{{ pedido['cliente'] }} · Requerido el {{ pedido['fecha_requerida'] | fecha }}</p></div>
+  <div><h1>Surtido del pedido {{ folio('PED', pedido['id_pedido']) }}</h1><p class="subtitulo">{{ pedido['cliente'] }} · Pedido del {{ pedido['fecha'] | fecha }}</p></div>
   <a class="boton secundario" href="{{ url_for('almacen.surtido') }}">Otros pedidos</a>
 </div>
 
-{% if puede('almacen', 'registrar') %}
 <div class="tarjeta">
-  <form method="post" action="{{ url_for('almacen.escanear', pedido_id=pedido['id']) }}" class="formulario">
+  <form method="post" action="{{ url_for('almacen.escanear', id_pedido=pedido['id_pedido']) }}" class="formulario">
     <div class="campo" style="flex:1"><label>Lote</label><input name="codigo" placeholder="Ej. L251020-01" autofocus autocomplete="off"></div>
     <button class="boton secundario">Confirmar lote</button>
   </form>
 </div>
-{% endif %}
 
 {% if faltantes %}
 <div class="mensaje error">
   No hay existencia liberada suficiente:
   {% for f in faltantes %}faltan {{ f['cantidad'] | numero }} cajas de {{ f['producto'] }}{% if not loop.last %}, {% endif %}{% endfor %}.
-  Espera a que Producción y Calidad liberen el lote.
+  {% if avisado %}Ya se avisó a Producción.{% else %}
+  <form class="en-linea" method="post" action="{{ url_for('almacen.avisar_produccion', id_pedido=pedido['id_pedido']) }}"><button class="boton chico" style="margin-left:8px">Avisar a producción</button></form>
+  {% endif %}
 </div>
 {% endif %}
 
@@ -32,8 +32,8 @@
       <td class="derecha">{{ r['cantidad'] | numero }}</td>
       <td class="derecha">
         {% if r['confirmado'] %}<span class="etiqueta verde">Confirmado</span>
-        {% elif puede('almacen', 'registrar') %}
-        <form class="en-linea" method="post" action="{{ url_for('almacen.confirmar', pedido_id=pedido['id']) }}">
+        {% else %}
+        <form class="en-linea" method="post" action="{{ url_for('almacen.confirmar', id_pedido=pedido['id_pedido']) }}">
           <input type="hidden" name="clave" value="{{ r['clave'] }}"><button class="boton">Confirmar</button>
         </form>
         {% endif %}
@@ -43,10 +43,8 @@
     <tr><td colspan="6" class="vacio">No hay lotes disponibles para este pedido.</td></tr>
     {% endfor %}
   </table>
-  {% if puede('almacen', 'registrar') %}
-  <form method="post" action="{{ url_for('almacen.registrar_salida', pedido_id=pedido['id']) }}" style="margin-top:16px;text-align:right">
+  <form method="post" action="{{ url_for('almacen.registrar_salida', id_pedido=pedido['id_pedido']) }}" style="margin-top:16px;text-align:right">
     <button class="boton" {% if not completo %}disabled{% endif %}>Registrar salida del pedido</button>
   </form>
-  {% endif %}
 </div>
 {% endblock %}

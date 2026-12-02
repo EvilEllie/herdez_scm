@@ -1,0 +1,98 @@
+{% extends 'base.html' %}
+{% block titulo %}Compras{% endblock %}
+{% block contenido %}
+<div class="encabezado">
+  <div><h1>Compras</h1></div>
+</div>
+
+<div class="fila">
+  <div class="tarjeta" style="flex:2">
+    <h2>Nueva compra</h2>
+    <form method="post" action="{{ url_for('compras.nueva') }}">
+      <div class="formulario" style="margin-bottom:12px">
+        <div class="campo"><label>Proveedor</label>
+          <select name="id_proveedor" required>
+            <option value="">Selecciona</option>
+            {% for p in proveedores %}
+            <option value="{{ p['id_proveedor'] }}" {% if elegida and elegida['proveedor_sugerido'] and elegida['proveedor_sugerido']['id_proveedor'] == p['id_proveedor'] %}selected{% endif %}>{{ p['nombre'] }}</option>
+            {% endfor %}
+          </select></div>
+        <div class="campo"><label>Fecha en que debe llegar</label><input type="date" name="fecha_requerida" min="{{ minimo }}" required></div>
+      </div>
+      <table id="tabla-productos">
+        <thead><tr><th>Material</th><th>Cantidad</th></tr></thead>
+        <tbody>
+          <tr class="renglon-producto">
+            <td><select name="id_articulo" required>
+              <option value="">Selecciona</option>
+              {% for m in materiales %}<option value="{{ m['id_articulo'] }}" {% if elegida and elegida['id_articulo'] == m['id_articulo'] %}selected{% endif %}>{{ m['codigo'] }} · {{ m['nombre'] }} ({{ m['unidad'] }})</option>{% endfor %}
+            </select></td>
+            <td><input type="number" name="cantidad" min="0.01" step="0.01" value="{% if elegida %}{{ elegida['cantidad'] | int }}{% endif %}" required></td>
+          </tr>
+        </tbody>
+      </table>
+      <div style="margin-top:12px;display:flex;gap:10px">
+        <button type="button" class="boton secundario" onclick="agregarRenglon()">Agregar material</button>
+        <button type="submit" class="boton">Registrar compra</button>
+      </div>
+    </form>
+  </div>
+
+  <div class="tarjeta">
+    <h2>Solicitudes de reabastecimiento</h2>
+    <table>
+      <tr><th>Folio</th><th>Material</th><th class="derecha">Cantidad</th><th></th></tr>
+      {% for s in solicitudes %}
+      <tr>
+        <td>{{ folio('SOL', s['id_solicitud_reabastecimiento']) }}</td>
+        <td>{{ s['nombre'] }}</td>
+        <td class="derecha">{{ s['cantidad'] | numero }} {{ s['unidad'] }}</td>
+        <td class="derecha"><a class="boton secundario chico" href="{{ url_for('compras.inicio', solicitud=s['id_solicitud_reabastecimiento']) }}">Comprar</a></td>
+      </tr>
+      {% else %}
+      <tr><td colspan="4" class="vacio">Sin solicitudes pendientes.</td></tr>
+      {% endfor %}
+    </table>
+  </div>
+</div>
+
+<div class="tarjeta">
+  <h2>Compras a proveedores</h2>
+  <table>
+    <tr><th>Folio</th><th>Proveedor</th><th>Materiales</th><th>Registro</th><th>Llega</th><th>Estado</th><th></th></tr>
+    {% for c in compras %}
+    <tr>
+      <td><b>{{ folio('COM', c['id_compra']) }}</b></td>
+      <td>{{ c['proveedor'] }}</td>
+      <td>{% for r in c['renglones'] %}{{ r['cantidad'] | numero }} {{ r['unidad'] }} de {{ r['nombre'] }}{% if not loop.last %}<br>{% endif %}{% endfor %}</td>
+      <td>{{ c['fecha_registro'] | fecha }}</td>
+      <td>{{ c['fecha_requerida'] | fecha }}</td>
+      <td><span class="{{ c['estado'] | clase_estado }}">{{ c['estado'] }}</span></td>
+      <td class="derecha">
+        {% if c['estado'] == 'Recibida' %}
+        <form class="formulario" style="justify-content:flex-end" method="post" action="{{ url_for('compras.pagar', id_compra=c['id_compra']) }}">
+          <input type="number" name="monto" min="0.01" step="0.01" placeholder="Monto $" style="width:120px;min-width:100px" required>
+          <button class="boton chico">Pagar</button>
+        </form>
+        {% endif %}
+      </td>
+    </tr>
+    {% else %}
+    <tr><td colspan="7" class="vacio">Todavía no hay compras.</td></tr>
+    {% endfor %}
+  </table>
+</div>
+
+<div class="tarjeta">
+  <h2>Proveedores</h2>
+  <table>
+    <tr><th>Proveedor</th><th>Contacto</th><th>Teléfono</th><th>Materiales que surte</th></tr>
+    {% for p in proveedores %}
+    <tr><td><b>{{ p['nombre'] }}</b></td><td>{{ p['contacto'] or '—' }}</td><td>{{ p['telefono'] or '—' }}</td>
+      <td>{% for m in p['materiales'] %}{{ m['nombre'] }}{% if not loop.last %}, {% endif %}{% else %}—{% endfor %}</td></tr>
+    {% else %}
+    <tr><td colspan="4" class="vacio">No hay proveedores. Se dan de alta en Catálogos.</td></tr>
+    {% endfor %}
+  </table>
+</div>
+{% endblock %}

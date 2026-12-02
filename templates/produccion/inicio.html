@@ -9,33 +9,32 @@
 
 {% if avisos %}
 <div class="tarjeta">
-  <h2>Avisos de Ventas</h2>
+  <h2>Avisos de faltantes</h2>
   <table>
     {% for a in avisos %}
     <tr>
       <td><span class="etiqueta roja">{{ a['tipo'] }}</span></td>
       <td>{{ a['mensaje'] }}</td>
-      <td class="derecha"><a class="boton secundario chico" href="{{ url_for('produccion.inicio', pedido_id=a['pedido_id']) }}">Crear orden</a></td>
+      <td class="derecha"><a class="boton secundario chico" href="{{ url_for('produccion.inicio', id_pedido=a['id_pedido']) }}">Crear orden</a></td>
     </tr>
     {% endfor %}
   </table>
 </div>
 {% endif %}
 
-{% if puede('produccion', 'registrar') %}
 <div class="tarjeta">
   <h2>Nueva orden</h2>
   <form method="post" class="formulario">
     <div class="campo"><label>Producto</label>
-      <select name="producto_id" required>
+      <select name="id_producto" required>
         <option value="">Selecciona…</option>
-        {% for p in productos %}<option value="{{ p['id'] }}" {% if formulario['producto_id'] == p['id'] | string %}selected{% endif %}>{{ p['codigo'] }} · {{ p['nombre'] }}</option>{% endfor %}
+        {% for p in productos %}<option value="{{ p['id_articulo'] }}" {% if formulario['id_producto'] == p['id_articulo'] | string %}selected{% endif %}>{{ p['codigo'] }} · {{ p['nombre'] }}</option>{% endfor %}
       </select></div>
     <div class="campo"><label>Cantidad (cajas)</label><input type="number" name="cantidad" min="1" value="{{ formulario['cantidad'] }}" required style="width:120px"></div>
     <div class="campo"><label>Pedido de origen (opcional)</label>
-      <select name="pedido_id">
+      <select name="id_pedido">
         <option value="">Necesidad de inventario</option>
-        {% for p in pedidos %}<option value="{{ p['id'] }}" {% if formulario['pedido_id'] == p['id'] | string %}selected{% endif %}>{{ folio('PED', p['id']) }} · {{ p['cliente'] }}</option>{% endfor %}
+        {% for p in pedidos %}<option value="{{ p['id_pedido'] }}" {% if formulario['id_pedido'] == p['id_pedido'] | string %}selected{% endif %}>{{ folio('PED', p['id_pedido']) }} · {{ p['cliente'] }}</option>{% endfor %}
       </select></div>
     <div class="campo"><label>Fecha programada</label><input type="date" name="fecha" value="{{ formulario['fecha'] }}"></div>
     <button class="boton secundario" formaction="{{ url_for('produccion.verificar') }}">Verificar materiales</button>
@@ -56,7 +55,6 @@
   </table>
   {% endif %}
 </div>
-{% endif %}
 
 <div class="tarjeta">
   <h2>Órdenes</h2>
@@ -64,26 +62,24 @@
     <tr><th>Orden</th><th>Producto</th><th class="derecha">Planeado</th><th class="derecha">Producido</th><th>Pedido</th><th>Programada</th><th>Lote</th><th>Estado</th><th></th></tr>
     {% for o in ordenes %}
     <tr>
-      <td><b>{{ folio('OP', o['id']) }}</b></td>
+      <td><b>{{ folio('OP', o['id_orden_produccion']) }}</b></td>
       <td>{{ o['producto'] }}</td>
       <td class="derecha">{{ o['cantidad_planeada'] | numero }}</td>
       <td class="derecha">{{ o['cantidad_producida'] | numero }}</td>
-      <td>{% if o['pedido_id'] %}{{ folio('PED', o['pedido_id']) }}{% else %}—{% endif %}</td>
+      <td>{% if o['id_pedido'] %}{{ folio('PED', o['id_pedido']) }}{% else %}—{% endif %}</td>
       <td>{{ o['fecha_programada'] | fecha }}</td>
       <td>{{ o['numero_lote'] or '—' }}</td>
       <td><span class="{{ o['estado'] | clase_estado }}">{{ o['estado'] }}</span>
         {% if o['estado'] != 'Terminada' and not o['alcanza'] %}<br><span class="etiqueta roja" style="margin-top:4px">Faltan materiales</span>{% endif %}</td>
       <td class="derecha">
-        {% if puede('produccion', 'registrar') %}
           {% if o['estado'] == 'Programada' %}
-            <form class="en-linea" method="post" action="{{ url_for('produccion.iniciar', orden_id=o['id']) }}"><button class="boton secundario chico">Iniciar</button></form>
+            <form class="en-linea" method="post" action="{{ url_for('produccion.iniciar', id_orden=o['id_orden_produccion']) }}"><button class="boton secundario chico">Iniciar</button></form>
           {% elif o['estado'] == 'En proceso' %}
-            <form class="formulario" method="post" action="{{ url_for('produccion.registrar', orden_id=o['id']) }}" style="justify-content:flex-end">
+            <form class="formulario" method="post" action="{{ url_for('produccion.registrar', id_orden=o['id_orden_produccion']) }}" style="justify-content:flex-end">
               <input type="number" name="cantidad_producida" min="1" value="{{ o['cantidad_planeada'] | int }}" style="width:90px;min-width:80px">
               <button class="boton chico">Registrar producción</button>
             </form>
           {% endif %}
-        {% endif %}
       </td>
     </tr>
     {% endfor %}

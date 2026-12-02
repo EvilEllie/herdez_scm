@@ -1,47 +1,14 @@
-import sqlite3
 import datetime
 import decimal
+import pymysql
 from flask import g
 import config
 
 
-def conectar_mysql(con_base=True):
-    import pymysql
-    datos = {
-        'host': config.MYSQL_HOST,
-        'port': config.MYSQL_PUERTO,
-        'user': config.MYSQL_USUARIO,
-        'password': config.MYSQL_CONTRASENA,
-        'charset': 'utf8mb4',
-        'cursorclass': pymysql.cursors.DictCursor,
-        'autocommit': False,
-    }
-    if con_base:
-        datos['database'] = config.MYSQL_BASE
-    return pymysql.connect(**datos)
-
-
-def conectar_sqlite():
-    conexion = sqlite3.connect(config.ARCHIVO_SQLITE)
-    conexion.row_factory = sqlite3.Row
-    conexion.execute('PRAGMA foreign_keys = ON')
-    return conexion
-
-
 def nueva_conexion():
-    if config.MOTOR == 'mysql':
-        return conectar_mysql()
-    return conectar_sqlite()
-
-
-def probar_mysql():
-    try:
-        conexion = conectar_mysql()
-        conexion.close()
-        return True
-    except Exception as error:
-        print('  MySQL no respondió:', error)
-        return False
+    return pymysql.connect(host=config.MYSQL_HOST, port=config.MYSQL_PUERTO, user=config.MYSQL_USUARIO,
+                           password=config.MYSQL_CONTRASENA, database=config.MYSQL_BASE, charset='utf8mb4',
+                           cursorclass=pymysql.cursors.DictCursor, autocommit=False)
 
 
 def obtener_conexion():
@@ -59,12 +26,6 @@ def cerrar_conexion(error=None):
     else:
         conexion.rollback()
     conexion.close()
-
-
-def preparar(sql):
-    if config.MOTOR == 'sqlite':
-        return sql.replace('%s', '?')
-    return sql
 
 
 def limpiar_valor(valor):
@@ -86,7 +47,7 @@ def limpiar_fila(fila):
 
 def consultar(sql, parametros=()):
     cursor = obtener_conexion().cursor()
-    cursor.execute(preparar(sql), parametros)
+    cursor.execute(sql, parametros)
     filas = cursor.fetchall()
     cursor.close()
     lista = []
@@ -104,18 +65,29 @@ def consultar_uno(sql, parametros=()):
 
 def ejecutar(sql, parametros=()):
     cursor = obtener_conexion().cursor()
-    cursor.execute(preparar(sql), parametros)
+    cursor.execute(sql, parametros)
     nuevo_id = cursor.lastrowid
     cursor.close()
     return nuevo_id
 
 
+def registrar_movimiento(tipo, monto, concepto):
+    cursor = obtener_conexion().cursor()
+    cursor.execute('CALL registrar_movimiento(%s, %s, %s, NULL)', (tipo, monto, concepto))
+    fila = cursor.fetchone()
+    while cursor.nextset():
+        pass
+    cursor.close()
+    return fila['id_movimiento_contable']
+
+
+def id_rol(nombre):
+    fila = consultar_uno('SELECT id_rol FROM roles WHERE nombre = %s', (nombre,))
+    return fila['id_rol'] if fila else None
+
+
 def hoy():
     return datetime.date.today().strftime('%Y-%m-%d')
-
-
-def ahora():
-    return datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')
 
 
 def sumar_dias(fecha_texto, dias):

@@ -27,11 +27,11 @@
 
 <div class="fila">
   <div class="tarjeta">
-    <h2>Tiempo promedio de entrega por destino</h2>
+    <h2>Días en camino por ruta</h2>
     <table>
       {% for t in tiempos %}
       <tr>
-        <td style="width:35%">{{ t['destino'] }}</td>
+        <td style="width:35%">{{ t['ruta'] }}</td>
         <td><div class="barra"><div style="width: {{ t['ancho'] }}%"></div></div></td>
         <td class="derecha" style="width:90px">{{ t['dias'] | numero }} {% if t['dias'] == 1 %}día{% else %}días{% endif %}</td>
       </tr>
@@ -50,10 +50,12 @@
 <div class="tarjeta">
   <h2>Pedidos del periodo</h2>
   <table>
-    <tr><th>Pedido</th><th>Cliente</th><th>Registro</th><th>Requerido</th><th>Entrega</th><th>Estado</th></tr>
+    <tr><th>Pedido</th><th>Cliente</th><th>Fecha del pedido</th><th>Salida de almacén</th><th>Entrega</th><th>Estado</th></tr>
     {% for p in pedidos %}
-    <tr><td>{{ folio('PED', p['id']) }}</td><td>{{ p['cliente'] }}</td><td>{{ p['fecha_registro'] | fecha }}</td><td>{{ p['fecha_requerida'] | fecha }}</td>
-      <td>{{ p['fecha_entrega'] | fecha }}</td><td><span class="{{ p['estado'] | clase_estado }}">{{ p['estado'] }}</span></td></tr>
+    <tr><td>{{ folio('PED', p['id_pedido']) }}</td><td>{{ p['cliente'] }}</td><td>{{ p['fecha'] | fecha }}</td><td>{{ p['fecha_salida_almacen'] | fecha }}</td>
+      <td>{{ p['fecha_entrega'] | fecha }}</td><td><span class="{{ p['estado_scm'] | clase_estado }}">{{ p['estado_scm'] }}</span></td></tr>
+    {% else %}
+    <tr><td colspan="6" class="vacio">No hay pedidos en el periodo.</td></tr>
     {% endfor %}
   </table>
 </div>

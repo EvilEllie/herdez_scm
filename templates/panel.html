@@ -17,8 +17,28 @@
   {% endfor %}
 </div>
 
+{% if avisos %}
 <div class="tarjeta">
-  <h2>Alertas pendientes</h2>
+  <h2>Avisos</h2>
+  <table>
+    {% for a in avisos %}
+    <tr>
+      <td><span class="etiqueta {% if a['id_pedido'] %}roja{% else %}azul{% endif %}">{{ a['tipo'] }}</span></td>
+      <td>{{ a['mensaje'] }}</td>
+      <td>{{ a['fecha'] | fecha }}</td>
+      <td class="derecha">
+        {% if a['id_pedido'] and puede('produccion') %}<a class="boton secundario chico" href="{{ url_for('produccion.inicio', id_pedido=a['id_pedido']) }}">Crear orden</a>{% endif %}
+        {% if a['id_compra'] and puede('almacen') %}<a class="boton secundario chico" href="{{ url_for('almacen.recepcion') }}">Recibir</a>{% endif %}
+        <form class="en-linea" method="post" action="{{ url_for('atender_aviso', id_aviso=a['id_aviso']) }}"><button class="boton secundario chico">Atendido</button></form>
+      </td>
+    </tr>
+    {% endfor %}
+  </table>
+</div>
+{% endif %}
+
+<div class="tarjeta">
+  <h2>Pendientes</h2>
   <table>
     <tr><th>Tipo</th><th>Artículo o registro</th><th>Detalle</th><th></th></tr>
     {% for a in alertas %}
@@ -26,15 +46,10 @@
       <td><span class="{{ a['tipo'] | clase_estado }}">{{ a['tipo'] }}</span></td>
       <td>{{ a['texto'] }}</td>
       <td>{{ a['detalle'] }}</td>
-      <td class="derecha">
-        {% if a['enlace'] %}<a class="boton secundario chico" href="{{ a['enlace'] }}">Ver</a>{% endif %}
-        {% if a['aviso_id'] %}
-        <form class="en-linea" method="post" action="{{ url_for('atender_aviso', aviso_id=a['aviso_id']) }}"><button class="boton secundario chico">Marcar atendido</button></form>
-        {% endif %}
-      </td>
+      <td class="derecha">{% if a['enlace'] %}<a class="boton secundario chico" href="{{ a['enlace'] }}">Ver</a>{% endif %}</td>
     </tr>
     {% else %}
-    <tr><td colspan="4" class="vacio">Sin alertas.</td></tr>
+    <tr><td colspan="4" class="vacio">Sin pendientes.</td></tr>
     {% endfor %}
   </table>
 </div>

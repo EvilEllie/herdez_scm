@@ -2,22 +2,24 @@ from flask import Blueprint, render_template, request, redirect, url_for, flash,
 import db
 import logica
 import seguridad
+from modulos.produccion import siguiente_numero_lote, sede_del_empleado
 
 bp = Blueprint('almacen', __name__, url_prefix='/almacen')
 
 
-def armar_surtido(pedido_id):
-    lineas = db.consultar('SELECT d.articulo_id, d.cantidad, a.nombre, a.codigo FROM detalle_pedido d '
-                          'JOIN articulos a ON a.id = d.articulo_id WHERE d.pedido_id = %s ORDER BY d.id', (pedido_id,))
+def armar_surtido(id_pedido):
+    lineas = db.consultar('SELECT d.id_producto, SUM(d.cantidad) AS cantidad, a.nombre FROM detalles_pedido d '
+                          'JOIN articulos a ON a.id_articulo = d.id_producto WHERE d.id_pedido = %s '
+                          'GROUP BY d.id_producto, a.nombre ORDER BY MIN(d.id_detalle_pedido)', (id_pedido,))
     renglones = []
     faltantes = []
     for linea in lineas:
-        asignaciones, faltante = logica.asignar_fefo(linea['articulo_id'], linea['cantidad'])
+        asignaciones, faltante = logica.asignar_fefo(linea['id_producto'], linea['cantidad'])
         for a in asignaciones:
             renglones.append({
-                'clave': str(linea['articulo_id']) + '-' + str(a['lote']['id']),
+                'clave': str(linea['id_producto']) + '-' + str(a['lote']['id_lote']),
                 'producto': linea['nombre'],
-                'lote_id': a['lote']['id'],
+                'id_lote': a['lote']['id_lote'],
                 'numero_lote': a['lote']['numero_lote'],
                 'ubicacion': a['lote']['ubicacion'],
                 'caducidad': a['lote']['fecha_caducidad'],
@@ -28,74 +30,73 @@ def armar_surtido(pedido_id):
     return renglones, faltantes
 
 
-def confirmados(pedido_id):
-    todos = session.get('surtido', {})
-    return todos.get(str(pedido_id), [])
+def confirmados(id_pedido):
+    return session.get('surtido', {}).get(str(id_pedido), [])
 
 
-def guardar_confirmado(pedido_id, clave):
+def guardar_confirmado(id_pedido, clave):
     todos = session.get('surtido', {})
-    lista = todos.get(str(pedido_id), [])
+    lista = todos.get(str(id_pedido), [])
     if clave not in lista:
         lista.append(clave)
-    todos[str(pedido_id)] = lista
+    todos[str(id_pedido)] = lista
     session['surtido'] = todos
+
+
+def pedido_por_surtir(id_pedido):
+    pedido = db.consultar_uno('SELECT p.*, c.razon_social AS cliente FROM pedidos p JOIN clientes c ON c.id_cliente = p.id_cliente '
+                              'WHERE p.id_pedido = %s', (id_pedido,))
+    if pedido is None:
+        abort(404)
+    ya_salio = db.consultar_uno("SELECT 1 AS si FROM movimientos_almacen WHERE id_pedido = %s AND tipo = 'Salida' LIMIT 1", (id_pedido,))
+    return pedido, ya_salio is not None
 
 
 @bp.route('/surtido')
 @seguridad.requiere_modulo('almacen')
 def surtido():
-    pedidos = db.consultar("SELECT p.*, c.nombre AS cliente, (SELECT SUM(d.cantidad) FROM detalle_pedido d WHERE d.pedido_id = p.id) AS cajas "
-                           "FROM pedidos p JOIN clientes c ON c.id = p.cliente_id "
-                           "WHERE p.estado IN ('Registrado', 'En preparación') ORDER BY p.fecha_requerida, p.id")
-    return render_template('almacen/surtido_lista.html', pedidos=pedidos, pestana='surtido')
+    return render_template('almacen/surtido_lista.html', pedidos=logica.pedidos_por_surtir(), pestana='surtido')
 
 
-@bp.route('/surtido/<int:pedido_id>')
+@bp.route('/surtido/<int:id_pedido>')
 @seguridad.requiere_modulo('almacen')
-def surtir(pedido_id):
-    pedido = db.consultar_uno('SELECT p.*, c.nombre AS cliente FROM pedidos p JOIN clientes c ON c.id = p.cliente_id WHERE p.id = %s', (pedido_id,))
-    if pedido is None:
-        abort(404)
-    if pedido['estado'] not in ('Registrado', 'En preparación'):
-        flash('El pedido ' + seguridad.folio('PED', pedido_id) + ' ya está ' + pedido['estado'].lower() + '.', 'aviso')
+def surtir(id_pedido):
+    pedido, ya_salio = pedido_por_surtir(id_pedido)
+    if ya_salio:
+        flash('El pedido ' + seguridad.folio('PED', id_pedido) + ' ya fue surtido.', 'aviso')
         return redirect(url_for('almacen.surtido'))
-    if pedido['estado'] == 'Registrado' and seguridad.puede('almacen', 'registrar'):
-        db.ejecutar("UPDATE pedidos SET estado = 'En preparación' WHERE id = %s", (pedido_id,))
-        seguridad.registrar_bitacora('Inició el surtido del pedido ' + seguridad.folio('PED', pedido_id), 'pedidos')
-        pedido['estado'] = 'En preparación'
-    renglones, faltantes = armar_surtido(pedido_id)
-    listos = confirmados(pedido_id)
-    for r in renglones:
-        r['confirmado'] = r['clave'] in listos
+    renglones, faltantes = armar_surtido(id_pedido)
+    listos = confirmados(id_pedido)
     completo = len(faltantes) == 0 and len(renglones) > 0
     for r in renglones:
+        r['confirmado'] = r['clave'] in listos
         if not r['confirmado']:
             completo = False
+    avisado = db.consultar_uno("SELECT 1 AS si FROM avisos WHERE id_pedido = %s AND estado = 'Pendiente' LIMIT 1", (id_pedido,)) is not None
     return render_template('almacen/surtir.html', pedido=pedido, renglones=renglones, faltantes=faltantes,
-                           completo=completo, pestana='surtido')
+                           completo=completo, avisado=avisado, pestana='surtido')
 
 
-@bp.route('/surtido/<int:pedido_id>/confirmar', methods=['POST'])
-@seguridad.requiere_modulo('almacen', 'registrar')
-def confirmar(pedido_id):
-    guardar_confirmado(pedido_id, request.form.get('clave', ''))
-    return redirect(url_for('almacen.surtir', pedido_id=pedido_id))
+@bp.route('/surtido/<int:id_pedido>/confirmar', methods=['POST'])
+@seguridad.requiere_modulo('almacen')
+def confirmar(id_pedido):
+    guardar_confirmado(id_pedido, request.form.get('clave', ''))
+    return redirect(url_for('almacen.surtir', id_pedido=id_pedido))
 
 
-@bp.route('/surtido/<int:pedido_id>/escanear', methods=['POST'])
-@seguridad.requiere_modulo('almacen', 'registrar')
-def escanear(pedido_id):
+@bp.route('/surtido/<int:id_pedido>/escanear', methods=['POST'])
+@seguridad.requiere_modulo('almacen')
+def escanear(id_pedido):
     codigo = request.form.get('codigo', '').strip().upper()
     if codigo == '':
         flash('Escanea o escribe el número de lote.', 'error')
-        return redirect(url_for('almacen.surtir', pedido_id=pedido_id))
-    renglones, faltantes = armar_surtido(pedido_id)
+        return redirect(url_for('almacen.surtir', id_pedido=id_pedido))
+    renglones, faltantes = armar_surtido(id_pedido)
     for r in renglones:
         if r['numero_lote'].upper() == codigo:
-            guardar_confirmado(pedido_id, r['clave'])
+            guardar_confirmado(id_pedido, r['clave'])
             flash('Lote ' + r['numero_lote'] + ' confirmado: ' + logica.formato_numero(r['cantidad']) + ' cajas de ' + r['producto'] + '.', 'ok')
-            return redirect(url_for('almacen.surtir', pedido_id=pedido_id))
+            return redirect(url_for('almacen.surtir', id_pedido=id_pedido))
     lote = db.consultar_uno('SELECT * FROM lotes WHERE UPPER(numero_lote) = %s', (codigo,))
     if lote is None:
         flash('El lote ' + codigo + ' no existe.', 'error')
@@ -103,116 +104,138 @@ def escanear(pedido_id):
         flash('El lote ' + codigo + ' está ' + lote['estado_calidad'].lower() + ' por Calidad: no se puede surtir.', 'error')
     else:
         flash('El lote ' + codigo + ' no es el indicado: surte primero los lotes de la lista, que caducan antes.', 'error')
-    return redirect(url_for('almacen.surtir', pedido_id=pedido_id))
+    return redirect(url_for('almacen.surtir', id_pedido=id_pedido))
 
 
-@bp.route('/surtido/<int:pedido_id>/salida', methods=['POST'])
-@seguridad.requiere_modulo('almacen', 'registrar')
-def registrar_salida(pedido_id):
-    pedido = db.consultar_uno('SELECT * FROM pedidos WHERE id = %s', (pedido_id,))
-    if pedido is None or pedido['estado'] not in ('Registrado', 'En preparación'):
-        flash('Ese pedido ya no se puede surtir.', 'error')
+@bp.route('/surtido/<int:id_pedido>/avisar', methods=['POST'])
+@seguridad.requiere_modulo('almacen')
+def avisar_produccion(id_pedido):
+    pedido, ya_salio = pedido_por_surtir(id_pedido)
+    renglones, faltantes = armar_surtido(id_pedido)
+    id_rol = db.id_rol('empleado')
+    if ya_salio or len(faltantes) == 0 or id_rol is None:
+        return redirect(url_for('almacen.surtir', id_pedido=id_pedido))
+    partes = [logica.formato_numero(f['cantidad']) + ' cajas de ' + f['producto'] for f in faltantes]
+    db.ejecutar("INSERT INTO avisos (tipo, mensaje, id_rol_destino, fecha, estado, id_pedido) VALUES ('Falta de producto', %s, %s, %s, 'Pendiente', %s)",
+                ('Faltan ' + ', '.join(partes) + ' para el pedido ' + seguridad.folio('PED', id_pedido) + ' de ' + pedido['cliente'] + '.',
+                 id_rol, db.hoy(), id_pedido))
+    flash('Se avisó a Producción del faltante.', 'ok')
+    return redirect(url_for('almacen.surtir', id_pedido=id_pedido))
+
+
+@bp.route('/surtido/<int:id_pedido>/salida', methods=['POST'])
+@seguridad.requiere_modulo('almacen')
+def registrar_salida(id_pedido):
+    pedido, ya_salio = pedido_por_surtir(id_pedido)
+    if ya_salio:
+        flash('Ese pedido ya fue surtido.', 'error')
         return redirect(url_for('almacen.surtido'))
-    renglones, faltantes = armar_surtido(pedido_id)
+    renglones, faltantes = armar_surtido(id_pedido)
     if len(faltantes) > 0:
-        flash('No hay existencia suficiente para surtir completo. Espera la producción.', 'error')
-        return redirect(url_for('almacen.surtir', pedido_id=pedido_id))
-    listos = confirmados(pedido_id)
+        flash('No hay existencia suficiente para surtir completo.', 'error')
+        return redirect(url_for('almacen.surtir', id_pedido=id_pedido))
+    listos = confirmados(id_pedido)
     for r in renglones:
         if r['clave'] not in listos:
             flash('Confirma todos los lotes antes de registrar la salida.', 'error')
-            return redirect(url_for('almacen.surtir', pedido_id=pedido_id))
+            return redirect(url_for('almacen.surtir', id_pedido=id_pedido))
     for r in renglones:
-        db.ejecutar('UPDATE lotes SET cantidad = cantidad - %s WHERE id = %s', (r['cantidad'], r['lote_id']))
-        db.ejecutar("INSERT INTO movimientos_almacen (tipo, lote_id, cantidad, fecha, usuario_id, pedido_id) VALUES ('Salida', %s, %s, %s, %s, %s)",
-                    (r['lote_id'], r['cantidad'], db.hoy(), session['usuario_id'], pedido_id))
-    db.ejecutar("UPDATE pedidos SET estado = 'Surtido' WHERE id = %s", (pedido_id,))
+        db.ejecutar('UPDATE lotes SET cantidad = cantidad - %s WHERE id_lote = %s', (r['cantidad'], r['id_lote']))
+        db.ejecutar("INSERT INTO movimientos_almacen (tipo, id_lote, cantidad, fecha, id_usuario, id_pedido) VALUES ('Salida', %s, %s, %s, %s, %s)",
+                    (r['id_lote'], r['cantidad'], db.hoy(), session['id_empleado'], id_pedido))
     todos = session.get('surtido', {})
-    todos.pop(str(pedido_id), None)
+    todos.pop(str(id_pedido), None)
     session['surtido'] = todos
-    seguridad.registrar_bitacora('Registró la salida del pedido ' + seguridad.folio('PED', pedido_id), 'movimientos_almacen')
-    flash('Salida registrada. El pedido ' + seguridad.folio('PED', pedido_id) + ' quedó surtido y listo para envío.', 'ok')
+    flash('Salida registrada. El pedido ' + seguridad.folio('PED', id_pedido) + ' quedó surtido y listo para envío.', 'ok')
     return redirect(url_for('almacen.surtido'))
 
 
-def siguiente_lote(prefijo_articulo):
-    prefijo = prefijo_articulo + '-' + db.hoy().replace('-', '')[2:] + '-'
-    filas = db.consultar('SELECT numero_lote FROM lotes WHERE numero_lote LIKE %s', (prefijo + '%',))
-    usados = []
-    for fila in filas:
-        usados.append(fila['numero_lote'])
-    numero = len(filas) + 1
-    while prefijo + str(numero).zfill(2) in usados:
-        numero = numero + 1
-    return prefijo + str(numero).zfill(2)
-
-
-@bp.route('/recepcion', methods=['GET', 'POST'])
+@bp.route('/recepcion')
 @seguridad.requiere_modulo('almacen')
 def recepcion():
-    if request.method == 'POST':
-        if not seguridad.puede('almacen', 'registrar'):
-            abort(403)
-        articulo_id = request.form.get('articulo_id', '')
-        proveedor_id = request.form.get('proveedor_id', '')
-        caducidad = request.form.get('fecha_caducidad', '')
-        ubicacion = request.form.get('ubicacion', '').strip().upper()
+    compras = db.consultar("SELECT c.*, p.nombre AS proveedor FROM compras c JOIN proveedores p ON p.id_proveedor = c.id_proveedor "
+                           "WHERE c.estado = 'Pendiente' ORDER BY c.fecha_requerida, c.id_compra")
+    for c in compras:
+        c['renglones'] = db.consultar("SELECT d.*, a.codigo, a.nombre, a.unidad, a.vida_util_dias FROM detalles_compra d "
+                                      "JOIN articulos a ON a.id_articulo = d.id_articulo WHERE d.id_compra = %s ORDER BY d.id_detalle_compra",
+                                      (c['id_compra'],))
+        for r in c['renglones']:
+            r['caducidad'] = db.sumar_dias(db.hoy(), r['vida_util_dias'])
+    entradas = db.consultar("SELECT m.*, l.numero_lote, l.ubicacion, a.nombre, a.unidad, p.nombre AS proveedor FROM movimientos_almacen m "
+                            "JOIN lotes l ON l.id_lote = m.id_lote JOIN articulos a ON a.id_articulo = l.id_articulo "
+                            "LEFT JOIN proveedores p ON p.id_proveedor = l.id_proveedor "
+                            "WHERE m.tipo = 'Entrada' AND m.id_compra IS NOT NULL ORDER BY m.fecha DESC, m.id_movimiento_almacen DESC LIMIT 8")
+    return render_template('almacen/recepcion.html', compras=compras, entradas=entradas, pestana='recepcion',
+                           minimo=db.sumar_dias(db.hoy(), 1))
+
+
+@bp.route('/recepcion/<int:id_compra>', methods=['POST'])
+@seguridad.requiere_modulo('almacen')
+def recibir(id_compra):
+    compra = db.consultar_uno('SELECT * FROM compras WHERE id_compra = %s', (id_compra,))
+    if compra is None:
+        abort(404)
+    if compra['estado'] != 'Pendiente':
+        flash('Esa compra ya se recibió.', 'error')
+        return redirect(url_for('almacen.recepcion'))
+    renglones = db.consultar('SELECT d.*, a.codigo FROM detalles_compra d JOIN articulos a ON a.id_articulo = d.id_articulo '
+                             'WHERE d.id_compra = %s ORDER BY d.id_detalle_compra', (id_compra,))
+    datos = []
+    for r in renglones:
+        clave = str(r['id_detalle_compra'])
         try:
-            cantidad = float(request.form.get('cantidad', ''))
+            cantidad = float(request.form.get('cantidad_' + clave, ''))
         except ValueError:
-            cantidad = 0
-        articulo = db.consultar_uno('SELECT * FROM articulos WHERE id = %s', (articulo_id,))
-        if articulo is None or proveedor_id == '' or caducidad == '' or ubicacion == '' or cantidad <= 0:
-            flash('Llena todos los campos de la recepción.', 'error')
+            cantidad = -1
+        caducidad = request.form.get('caducidad_' + clave, '')
+        ubicacion = request.form.get('ubicacion_' + clave, '').strip().upper()
+        if cantidad < 0 or caducidad == '' or ubicacion == '':
+            flash('Llena cantidad, caducidad y ubicación de cada material.', 'error')
             return redirect(url_for('almacen.recepcion'))
         if caducidad <= db.hoy():
-            flash('La fecha de caducidad debe ser posterior a hoy.', 'error')
+            flash('La caducidad debe ser posterior a hoy.', 'error')
             return redirect(url_for('almacen.recepcion'))
-        numero = siguiente_lote(articulo['codigo'][:2])
-        planta = db.consultar_uno("SELECT id FROM sedes WHERE tipo = 'Planta' ORDER BY id")
-        lote_id = db.ejecutar("INSERT INTO lotes (numero_lote, articulo_id, sede_id, ubicacion, cantidad, fecha_entrada, fecha_caducidad, estado_calidad, proveedor_id) "
-                              "VALUES (%s, %s, %s, %s, %s, %s, %s, 'Liberado', %s)",
-                              (numero, articulo_id, planta['id'], ubicacion, cantidad, db.hoy(), caducidad, proveedor_id))
-        db.ejecutar("INSERT INTO movimientos_almacen (tipo, lote_id, cantidad, fecha, usuario_id) VALUES ('Entrada', %s, %s, %s, %s)",
-                    (lote_id, cantidad, db.hoy(), session['usuario_id']))
-        db.ejecutar("UPDATE solicitudes_reabastecimiento SET estado = 'Atendida' WHERE articulo_id = %s AND estado = 'Pendiente'", (articulo_id,))
-        seguridad.registrar_bitacora('Recibió ' + logica.formato_numero(cantidad) + ' ' + articulo['unidad'] + ' de ' + articulo['nombre'] + ' (lote ' + numero + ')', 'lotes')
-        flash('Recepción registrada en el lote ' + numero + ', ubicación ' + ubicacion + '.', 'ok')
+        datos.append((r, cantidad, caducidad, ubicacion))
+    id_sede = sede_del_empleado()
+    if id_sede is None:
+        flash('No hay sedes registradas para guardar los lotes.', 'error')
         return redirect(url_for('almacen.recepcion'))
-
-    articulos = db.consultar("SELECT * FROM articulos WHERE tipo <> 'Producto terminado' ORDER BY codigo")
-    proveedores = db.consultar('SELECT * FROM proveedores ORDER BY nombre')
-    entradas = db.consultar("SELECT m.*, l.numero_lote, l.ubicacion, a.nombre, a.unidad, p.nombre AS proveedor FROM movimientos_almacen m "
-                            "JOIN lotes l ON l.id = m.lote_id JOIN articulos a ON a.id = l.articulo_id LEFT JOIN proveedores p ON p.id = l.proveedor_id "
-                            "WHERE m.tipo = 'Entrada' AND a.tipo <> 'Producto terminado' ORDER BY m.id DESC LIMIT 8")
-    solicitudes = db.consultar("SELECT s.*, a.nombre, a.unidad FROM solicitudes_reabastecimiento s JOIN articulos a ON a.id = s.articulo_id "
-                               "WHERE s.estado = 'Pendiente' ORDER BY s.id")
-    return render_template('almacen/recepcion.html', articulos=articulos, proveedores=proveedores, entradas=entradas,
-                           solicitudes=solicitudes, pestana='recepcion', minimo=db.sumar_dias(db.hoy(), 1))
+    lotes = []
+    for r, cantidad, caducidad, ubicacion in datos:
+        if cantidad == 0:
+            continue
+        numero = siguiente_numero_lote('MP')
+        id_lote = db.ejecutar("INSERT INTO lotes (numero_lote, id_articulo, id_sede, ubicacion, cantidad, fecha_entrada, fecha_caducidad, estado_calidad, id_proveedor) "
+                              "VALUES (%s, %s, %s, %s, %s, %s, %s, 'Liberado', %s)",
+                              (numero, r['id_articulo'], id_sede, ubicacion, cantidad, db.hoy(), caducidad, compra['id_proveedor']))
+        db.ejecutar("INSERT INTO movimientos_almacen (tipo, id_lote, cantidad, fecha, id_usuario, id_compra) VALUES ('Entrada', %s, %s, %s, %s, %s)",
+                    (id_lote, cantidad, db.hoy(), session['id_empleado'], id_compra))
+        lotes.append(numero)
+    db.ejecutar("UPDATE compras SET estado = 'Recibida' WHERE id_compra = %s", (id_compra,))
+    db.ejecutar("UPDATE avisos SET estado = 'Atendido' WHERE id_compra = %s AND estado = 'Pendiente'", (id_compra,))
+    flash('Compra ' + seguridad.folio('COM', id_compra) + ' recibida en ' + str(len(lotes)) + (' lote: ' if len(lotes) == 1 else ' lotes: ') + ', '.join(lotes) + '.', 'ok')
+    return redirect(url_for('almacen.recepcion'))
 
 
 @bp.route('/ubicacion', methods=['GET', 'POST'])
 @seguridad.requiere_modulo('almacen')
 def ubicacion():
     if request.method == 'POST':
-        if not seguridad.puede('almacen', 'registrar'):
-            abort(403)
-        lote_id = request.form.get('lote_id', '')
+        id_lote = request.form.get('id_lote', '')
         nueva = request.form.get('ubicacion', '').strip().upper()
-        lote = db.consultar_uno('SELECT * FROM lotes WHERE id = %s', (lote_id,))
+        lote = db.consultar_uno('SELECT * FROM lotes WHERE id_lote = %s', (id_lote,))
         if lote is None or nueva == '':
             flash('Escribe la ubicación.', 'error')
             return redirect(url_for('almacen.ubicacion'))
-        db.ejecutar('UPDATE lotes SET ubicacion = %s WHERE id = %s', (nueva, lote_id))
+        db.ejecutar('UPDATE lotes SET ubicacion = %s WHERE id_lote = %s', (nueva, id_lote))
         if lote['ubicacion'] == 'Por asignar':
-            db.ejecutar("INSERT INTO movimientos_almacen (tipo, lote_id, cantidad, fecha, usuario_id) VALUES ('Entrada', %s, %s, %s, %s)",
-                        (lote_id, lote['cantidad'], db.hoy(), session['usuario_id']))
-        seguridad.registrar_bitacora('Ubicó el lote ' + lote['numero_lote'] + ' en ' + nueva, 'lotes')
+            db.ejecutar("INSERT INTO movimientos_almacen (tipo, id_lote, cantidad, fecha, id_usuario) VALUES ('Entrada', %s, %s, %s, %s)",
+                        (id_lote, lote['cantidad'], db.hoy(), session['id_empleado']))
         flash('Lote ' + lote['numero_lote'] + ' ubicado en ' + nueva + '.', 'ok')
         return redirect(url_for('almacen.ubicacion'))
 
-    por_ubicar = db.consultar("SELECT l.*, a.nombre FROM lotes l JOIN articulos a ON a.id = l.articulo_id "
-                              "WHERE l.ubicacion = 'Por asignar' AND l.estado_calidad = 'Liberado' AND l.cantidad > 0 ORDER BY l.id")
-    en_espera = db.consultar("SELECT l.*, a.nombre FROM lotes l JOIN articulos a ON a.id = l.articulo_id "
-                             "WHERE l.estado_calidad = 'Pendiente' ORDER BY l.id")
+    por_ubicar = db.consultar("SELECT l.*, a.nombre FROM lotes l JOIN articulos a ON a.id_articulo = l.id_articulo "
+                              "WHERE l.ubicacion = 'Por asignar' AND l.estado_calidad = 'Liberado' AND l.cantidad > 0 ORDER BY l.id_lote")
+    en_espera = db.consultar("SELECT l.*, a.nombre FROM lotes l JOIN articulos a ON a.id_articulo = l.id_articulo "
+                             "WHERE l.estado_calidad = 'Pendiente' ORDER BY l.id_lote")
     return render_template('almacen/ubicacion.html', por_ubicar=por_ubicar, en_espera=en_espera, pestana='ubicacion')

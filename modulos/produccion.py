@@ -7,53 +7,47 @@ bp = Blueprint('produccion', __name__, url_prefix='/produccion')
 
 
 def datos_pantalla():
-    productos = db.consultar("SELECT id, codigo, nombre FROM articulos WHERE tipo = 'Producto terminado' ORDER BY codigo")
-    pedidos = db.consultar("SELECT p.id, c.nombre AS cliente FROM pedidos p JOIN clientes c ON c.id = p.cliente_id "
-                           "WHERE p.estado IN ('Registrado', 'En preparación') ORDER BY p.id DESC")
+    productos = db.consultar("SELECT id_articulo, codigo, nombre FROM articulos WHERE tipo = 'producto_terminado' ORDER BY codigo")
+    pedidos = logica.pedidos_por_surtir()
     ordenes = db.consultar("SELECT o.*, a.nombre AS producto, a.codigo, l.numero_lote FROM ordenes_produccion o "
-                           "JOIN articulos a ON a.id = o.articulo_id LEFT JOIN lotes l ON l.orden_id = o.id "
-                           "ORDER BY CASE o.estado WHEN 'En proceso' THEN 0 WHEN 'Programada' THEN 1 ELSE 2 END, o.id DESC")
+                           "JOIN articulos a ON a.id_articulo = o.id_articulo LEFT JOIN lotes l ON l.id_orden_produccion = o.id_orden_produccion "
+                           "ORDER BY CASE o.estado WHEN 'En proceso' THEN 0 WHEN 'Programada' THEN 1 ELSE 2 END, o.id_orden_produccion DESC")
     for o in ordenes:
         if o['estado'] != 'Terminada':
-            o['alcanza'] = logica.todo_alcanza(logica.verificar_materiales(o['articulo_id'], o['cantidad_planeada']))
-    avisos = db.consultar("SELECT * FROM avisos WHERE rol_destino = 'produccion' AND estado = 'Pendiente' ORDER BY id DESC")
+            o['alcanza'] = logica.todo_alcanza(logica.verificar_materiales(o['id_articulo'], o['cantidad_planeada']))
+    avisos = db.consultar("SELECT * FROM avisos WHERE id_pedido IS NOT NULL AND estado = 'Pendiente' ORDER BY id_aviso DESC")
     return productos, pedidos, ordenes, avisos
 
 
-def sugerencia_por_pedido(pedido_id):
-    lineas = db.consultar('SELECT articulo_id, cantidad FROM detalle_pedido WHERE pedido_id = %s', (pedido_id,))
-    for linea in lineas:
-        disponible = logica.existencia_disponible(linea['articulo_id'])
-        if disponible < float(linea['cantidad']):
-            return {'producto_id': str(linea['articulo_id']), 'cantidad': int(float(linea['cantidad']) - disponible + 0.999)}
-    return None
+def pantalla(formulario, verificacion=None):
+    productos, pedidos, ordenes, avisos = datos_pantalla()
+    return render_template('produccion/inicio.html', productos=productos, pedidos=pedidos, ordenes=ordenes, avisos=avisos,
+                           formulario=formulario, verificacion=verificacion)
 
 
 @bp.route('/')
 @seguridad.requiere_modulo('produccion')
 def inicio():
-    productos, pedidos, ordenes, avisos = datos_pantalla()
-    formulario = {'producto_id': '', 'cantidad': '', 'pedido_id': '', 'fecha': db.hoy()}
-    pedido_id = request.args.get('pedido_id', '')
-    if pedido_id not in ('', 'None'):
-        sugerencia = sugerencia_por_pedido(pedido_id)
-        formulario['pedido_id'] = pedido_id
-        if sugerencia is not None:
-            formulario['producto_id'] = sugerencia['producto_id']
-            formulario['cantidad'] = sugerencia['cantidad']
-    return render_template('produccion/inicio.html', productos=productos, pedidos=pedidos, ordenes=ordenes, avisos=avisos,
-                           formulario=formulario, verificacion=None)
+    formulario = {'id_producto': '', 'cantidad': '', 'id_pedido': '', 'fecha': db.hoy()}
+    id_pedido = request.args.get('id_pedido', '')
+    if id_pedido != '':
+        formulario['id_pedido'] = id_pedido
+        faltantes = logica.faltante_del_pedido(id_pedido)
+        if len(faltantes) > 0:
+            formulario['id_producto'] = str(faltantes[0]['id_producto'])
+            formulario['cantidad'] = faltantes[0]['cantidad']
+    return pantalla(formulario)
 
 
 def leer_formulario():
     formulario = {
-        'producto_id': request.form.get('producto_id', ''),
+        'id_producto': request.form.get('id_producto', ''),
         'cantidad': request.form.get('cantidad', ''),
-        'pedido_id': request.form.get('pedido_id', ''),
-        'fecha': request.form.get('fecha', db.hoy()),
+        'id_pedido': request.form.get('id_pedido', ''),
+        'fecha': request.form.get('fecha', '') or db.hoy(),
     }
     error = None
-    if formulario['producto_id'] == '':
+    if formulario['id_producto'] == '':
         error = 'Selecciona el producto.'
     else:
         try:
@@ -65,77 +59,74 @@ def leer_formulario():
 
 
 @bp.route('/verificar', methods=['POST'])
-@seguridad.requiere_modulo('produccion', 'registrar')
+@seguridad.requiere_modulo('produccion')
 def verificar():
     formulario, error = leer_formulario()
-    productos, pedidos, ordenes, avisos = datos_pantalla()
-    verificacion = None
     if error:
         flash(error, 'error')
-    else:
-        verificacion = logica.verificar_materiales(formulario['producto_id'], formulario['cantidad'])
-    return render_template('produccion/inicio.html', productos=productos, pedidos=pedidos, ordenes=ordenes, avisos=avisos,
-                           formulario=formulario, verificacion=verificacion)
+        return pantalla(formulario)
+    return pantalla(formulario, logica.verificar_materiales(formulario['id_producto'], formulario['cantidad']))
 
 
 @bp.route('/nueva', methods=['POST'])
-@seguridad.requiere_modulo('produccion', 'registrar')
+@seguridad.requiere_modulo('produccion')
 def nueva():
     formulario, error = leer_formulario()
     if error:
         flash(error, 'error')
         return redirect(url_for('produccion.inicio'))
-    pedido_id = formulario['pedido_id'] if formulario['pedido_id'] != '' else None
-    orden_id = db.ejecutar("INSERT INTO ordenes_produccion (articulo_id, cantidad_planeada, cantidad_producida, pedido_id, fecha_programada, estado, usuario_id) "
+    if len(logica.verificar_materiales(formulario['id_producto'], 1)) == 0:
+        flash('Ese producto no tiene receta. Agrégala en Catálogos.', 'error')
+        return redirect(url_for('produccion.inicio'))
+    id_pedido = formulario['id_pedido'] or None
+    id_orden = db.ejecutar("INSERT INTO ordenes_produccion (id_articulo, cantidad_planeada, cantidad_producida, id_pedido, fecha_programada, estado, id_usuario) "
                            "VALUES (%s, %s, 0, %s, %s, 'Programada', %s)",
-                           (formulario['producto_id'], formulario['cantidad'], pedido_id, formulario['fecha'], session['usuario_id']))
-    numero = seguridad.folio('OP', orden_id)
-    seguridad.registrar_bitacora('Creó la orden de producción ' + numero, 'ordenes_produccion')
-    verificacion = logica.verificar_materiales(formulario['producto_id'], formulario['cantidad'])
+                           (formulario['id_producto'], formulario['cantidad'], id_pedido, formulario['fecha'], session['id_empleado']))
+    numero = seguridad.folio('OP', id_orden)
+    verificacion = logica.verificar_materiales(formulario['id_producto'], formulario['cantidad'])
     if logica.todo_alcanza(verificacion):
         flash('Orden ' + numero + ' creada. Los materiales alcanzan.', 'ok')
     else:
-        faltan = []
-        for v in verificacion:
-            if not v['alcanza']:
-                faltan.append(v['nombre'])
-        flash('Orden ' + numero + ' creada, pero faltan materiales: ' + ', '.join(faltan) + '. No se podrá iniciar hasta reabastecer.', 'aviso')
+        faltan = [v['nombre'] for v in verificacion if not v['alcanza']]
+        flash('Orden ' + numero + ' creada, pero faltan materiales: ' + ', '.join(faltan) + '. No se podrá iniciar hasta comprarlos.', 'aviso')
     return redirect(url_for('produccion.inicio'))
 
 
-@bp.route('/<int:orden_id>/iniciar', methods=['POST'])
-@seguridad.requiere_modulo('produccion', 'registrar')
-def iniciar(orden_id):
-    orden = db.consultar_uno('SELECT * FROM ordenes_produccion WHERE id = %s', (orden_id,))
+@bp.route('/<int:id_orden>/iniciar', methods=['POST'])
+@seguridad.requiere_modulo('produccion')
+def iniciar(id_orden):
+    orden = db.consultar_uno('SELECT * FROM ordenes_produccion WHERE id_orden_produccion = %s', (id_orden,))
     if orden is None:
         abort(404)
-    verificacion = logica.verificar_materiales(orden['articulo_id'], orden['cantidad_planeada'])
-    if not logica.todo_alcanza(verificacion):
-        flash('No se puede iniciar ' + seguridad.folio('OP', orden_id) + ': faltan materiales. Pide reabastecimiento a Compras.', 'error')
+    if not logica.todo_alcanza(logica.verificar_materiales(orden['id_articulo'], orden['cantidad_planeada'])):
+        flash('No se puede iniciar ' + seguridad.folio('OP', id_orden) + ': faltan materiales.', 'error')
         return redirect(url_for('produccion.inicio'))
-    db.ejecutar("UPDATE ordenes_produccion SET estado = 'En proceso' WHERE id = %s", (orden_id,))
-    seguridad.registrar_bitacora('Inició la orden ' + seguridad.folio('OP', orden_id), 'ordenes_produccion')
-    flash('Orden ' + seguridad.folio('OP', orden_id) + ' en proceso.', 'ok')
+    db.ejecutar("UPDATE ordenes_produccion SET estado = 'En proceso' WHERE id_orden_produccion = %s", (id_orden,))
+    flash('Orden ' + seguridad.folio('OP', id_orden) + ' en proceso.', 'ok')
     return redirect(url_for('produccion.inicio'))
 
 
-def siguiente_numero_lote():
-    prefijo = 'L' + db.hoy().replace('-', '')[2:] + '-'
-    filas = db.consultar('SELECT numero_lote FROM lotes WHERE numero_lote LIKE %s', (prefijo + '%',))
-    mayor = 0
-    for fila in filas:
-        try:
-            mayor = max(mayor, int(fila['numero_lote'].split('-')[1]))
-        except (IndexError, ValueError):
-            pass
-    return prefijo + str(mayor + 1).zfill(2)
+def siguiente_numero_lote(prefijo):
+    base = prefijo + db.hoy().replace('-', '')[2:] + '-'
+    usados = [f['numero_lote'] for f in db.consultar('SELECT numero_lote FROM lotes WHERE numero_lote LIKE %s', (base + '%',))]
+    numero = len(usados) + 1
+    while base + str(numero).zfill(2) in usados:
+        numero = numero + 1
+    return base + str(numero).zfill(2)
 
 
-@bp.route('/<int:orden_id>/registrar', methods=['POST'])
-@seguridad.requiere_modulo('produccion', 'registrar')
-def registrar(orden_id):
-    orden = db.consultar_uno('SELECT o.*, a.nombre, a.vida_util_dias FROM ordenes_produccion o JOIN articulos a ON a.id = o.articulo_id WHERE o.id = %s',
-                             (orden_id,))
+def sede_del_empleado():
+    fila = db.consultar_uno('SELECT id_sede FROM empleados WHERE id_empleado = %s AND id_sede IS NOT NULL', (session['id_empleado'],))
+    if fila is None:
+        fila = db.consultar_uno('SELECT id_sede FROM sedes ORDER BY id_sede')
+    return fila['id_sede'] if fila else None
+
+
+@bp.route('/<int:id_orden>/registrar', methods=['POST'])
+@seguridad.requiere_modulo('produccion')
+def registrar(id_orden):
+    orden = db.consultar_uno('SELECT o.*, a.nombre, a.vida_util_dias FROM ordenes_produccion o JOIN articulos a ON a.id_articulo = o.id_articulo '
+                             'WHERE o.id_orden_produccion = %s', (id_orden,))
     if orden is None:
         abort(404)
     if orden['estado'] != 'En proceso':
@@ -144,36 +135,37 @@ def registrar(orden_id):
     try:
         producida = float(request.form.get('cantidad_producida', ''))
     except ValueError:
-        flash('Escribe la cantidad producida.', 'error')
-        return redirect(url_for('produccion.inicio'))
+        producida = 0
     if producida <= 0:
         flash('La cantidad producida debe ser mayor a cero.', 'error')
         return redirect(url_for('produccion.inicio'))
-
-    verificacion = logica.verificar_materiales(orden['articulo_id'], producida)
+    verificacion = logica.verificar_materiales(orden['id_articulo'], producida)
+    if len(verificacion) == 0:
+        flash('Ese producto no tiene receta. Agrégala en Catálogos.', 'error')
+        return redirect(url_for('produccion.inicio'))
     if not logica.todo_alcanza(verificacion):
         flash('No alcanzan los materiales para ' + logica.formato_numero(producida) + ' cajas.', 'error')
         return redirect(url_for('produccion.inicio'))
+    id_sede = sede_del_empleado()
+    if id_sede is None:
+        flash('No hay sedes registradas para guardar el lote.', 'error')
+        return redirect(url_for('produccion.inicio'))
 
-    numero_lote = siguiente_numero_lote()
-    planta = db.consultar_uno("SELECT id FROM sedes WHERE tipo = 'Planta' ORDER BY id")
-    db.ejecutar("INSERT INTO lotes (numero_lote, articulo_id, sede_id, ubicacion, cantidad, fecha_entrada, fecha_caducidad, estado_calidad, orden_id) "
-                          "VALUES (%s, %s, %s, 'Por asignar', %s, %s, %s, 'Pendiente', %s)",
-                          (numero_lote, orden['articulo_id'], planta['id'], producida, db.hoy(),
-                           db.sumar_dias(db.hoy(), orden['vida_util_dias']), orden_id))
-
+    numero_lote = siguiente_numero_lote('L')
+    db.ejecutar("INSERT INTO lotes (numero_lote, id_articulo, id_sede, ubicacion, cantidad, fecha_entrada, fecha_caducidad, estado_calidad, id_orden_produccion) "
+                "VALUES (%s, %s, %s, 'Por asignar', %s, %s, %s, 'Pendiente', %s)",
+                (numero_lote, orden['id_articulo'], id_sede, producida, db.hoy(), db.sumar_dias(db.hoy(), orden['vida_util_dias']), id_orden))
     for material in verificacion:
-        asignaciones, faltante = logica.asignar_fefo(material['material_id'], material['necesario'])
+        asignaciones, faltante = logica.asignar_fefo(material['id_material'], material['necesario'])
         for a in asignaciones:
-            db.ejecutar('UPDATE lotes SET cantidad = cantidad - %s WHERE id = %s', (a['cantidad'], a['lote']['id']))
-            db.ejecutar('INSERT INTO consumos_produccion (orden_id, lote_id, cantidad) VALUES (%s, %s, %s)', (orden_id, a['lote']['id'], a['cantidad']))
-            db.ejecutar("INSERT INTO movimientos_almacen (tipo, lote_id, cantidad, fecha, usuario_id) VALUES ('Consumo', %s, %s, %s, %s)",
-                        (a['lote']['id'], a['cantidad'], db.hoy(), session['usuario_id']))
-
-    db.ejecutar("UPDATE ordenes_produccion SET cantidad_producida = %s, fecha_termino = %s, estado = 'Terminada' WHERE id = %s",
-                (producida, db.hoy(), orden_id))
-    if orden['pedido_id']:
-        db.ejecutar("UPDATE avisos SET estado = 'Atendido' WHERE pedido_id = %s AND rol_destino = 'produccion'", (orden['pedido_id'],))
-    seguridad.registrar_bitacora('Registró ' + logica.formato_numero(producida) + ' cajas de ' + orden['nombre'] + ' en el lote ' + numero_lote, 'lotes')
+            db.ejecutar('UPDATE lotes SET cantidad = cantidad - %s WHERE id_lote = %s', (a['cantidad'], a['lote']['id_lote']))
+            db.ejecutar('INSERT INTO consumos_produccion (id_orden_produccion, id_lote, cantidad) VALUES (%s, %s, %s)',
+                        (id_orden, a['lote']['id_lote'], a['cantidad']))
+            db.ejecutar("INSERT INTO movimientos_almacen (tipo, id_lote, cantidad, fecha, id_usuario) VALUES ('Consumo', %s, %s, %s, %s)",
+                        (a['lote']['id_lote'], a['cantidad'], db.hoy(), session['id_empleado']))
+    db.ejecutar("UPDATE ordenes_produccion SET cantidad_producida = %s, fecha_termino = %s, estado = 'Terminada' WHERE id_orden_produccion = %s",
+                (producida, db.hoy(), id_orden))
+    if orden['id_pedido']:
+        db.ejecutar("UPDATE avisos SET estado = 'Atendido' WHERE id_pedido = %s AND estado = 'Pendiente'", (orden['id_pedido'],))
     flash('Producción registrada: lote ' + numero_lote + ' con ' + logica.formato_numero(producida) + ' cajas. Queda pendiente de inspección de calidad.', 'ok')
     return redirect(url_for('produccion.inicio'))

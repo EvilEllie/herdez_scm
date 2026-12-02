@@ -10,13 +10,11 @@
     <tr>
       <td><b>{{ l['numero_lote'] }}</b></td><td>{{ l['nombre'] }}</td><td class="derecha">{{ l['cantidad'] | numero }}</td><td>{{ l['fecha_caducidad'] | fecha }}</td>
       <td>
-        {% if puede('almacen', 'registrar') %}
         <form method="post" class="formulario">
-          <input type="hidden" name="lote_id" value="{{ l['id'] }}">
+          <input type="hidden" name="id_lote" value="{{ l['id_lote'] }}">
           <input name="ubicacion" placeholder="Ej. A-01-04" required style="width:130px">
           <button class="boton">Guardar</button>
         </form>
-        {% endif %}
       </td>
     </tr>
     {% else %}
